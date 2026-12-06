@@ -207,5 +207,4 @@ dataset is provided by the NexusAI task and is not redistributed here.
 
 Built with Sentence-Transformers (`all-MiniLM-L6-v2`), ChromaDB, `rank_bm25`, LangChain text splitters, Streamlit and
 Google's Gemini API. The project was developed with the help of an AI assistant (Claude, by Anthropic), which was used
-to draft code and documentation and to review results. The configuration choices come from the experiments above, and
-the experiments, evaluation runs and demo were carried out by the author.
+to draft code and documentation and to review results(quick to analyze in comparison to a human analyzing). The configuration choices come from the experiments above, and the experiments, evaluation runs and demo were carried out by me myself.
