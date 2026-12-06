@@ -8,11 +8,13 @@ retrieved evidence is shown next to the answer, and the system says so when the 
 Document -> Chunking -> Embeddings -> Retrieval -> Context -> Gemini -> Grounded answer with citations
 ```
 
-**Author:** YOUR NAME
+**Author:** Yashas Premanand M
 
 ## Demo video
 
-[Watch the demo on Google Drive](YOUR_DRIVE_LINK)
+[Watch the demo on Google Drive (1)](https://drive.google.com/file/d/1KvW9QHCjkhUB7m-uVkmYazhAdg-KVtko/view?usp=sharing)
+
+[Watch the demo on Google Drive (2)](https://drive.google.com/file/d/1mrpmHBiZogAuVRCG-pK2PqFFbGeiiiDS/view?usp=sharing)
 
 ## Features
 
