@@ -1,0 +1,6 @@
+sentence-transformers
+chromadb
+rank_bm25
+langchain-text-splitters
+streamlit
+requests
