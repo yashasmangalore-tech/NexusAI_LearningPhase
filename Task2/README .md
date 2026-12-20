@@ -10,7 +10,7 @@ The system works with the local dataset supplied for the project. It does **not*
 
 (I hit the API key limit and couldn't make a demo vid for now, check this one screenshot instead)
 
-
+[SCREENSHOT](screenshots/SS.png)
 
 ## Main Features
 
