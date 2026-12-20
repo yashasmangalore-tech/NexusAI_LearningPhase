@@ -11,7 +11,12 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 import config
 from agent.prompts import SYSTEM_PROMPT
-from agent.tools import InvestigationTools, serialise_tool_result, tool_definitions
+from agent.tools import (
+    InvestigationTools,
+    serialise_tool_result,
+    shorten_result_for_history,
+    tool_definitions,
+)
 
 
 class InvestigationAgent:
@@ -19,7 +24,7 @@ class InvestigationAgent:
         if client is None:
             if not config.GEMINI_API_KEY:
                 raise RuntimeError(
-                    "GEMINI_API_KEY is not set. Add it to Task2/.env or set it in your environment."
+                    "GEMINI_API_KEY is not set. Add it to the project .env or set it in your environment."
                 )
             client = OpenAI(
                 api_key=config.GEMINI_API_KEY,
@@ -43,20 +48,20 @@ class InvestigationAgent:
             raise ValueError("Tool arguments must decode to a JSON object.")
         return parsed
 
-    def _request(self, messages: list[dict[str, Any]], allow_tools: bool = True):
+    def _request(self, messages: list[Any], allow_tools: bool = True):
         request: dict[str, Any] = {
             "messages": messages,
             "temperature": config.GEMINI_TEMPERATURE,
             "max_tokens": config.GEMINI_MAX_TOKENS,
         }
         if allow_tools:
-            request["tools"] = tool_definitions()
+            request["tools"] = tool_definitions(self.tools.expose_graph_queries())
             request["tool_choice"] = "auto"
         else:
             request["tool_choice"] = "none"
 
-        # Keep the primary model first; only use the fallback after transient
-        # service/capacity failures or if the primary model is not found.
+        # Try the configured model first, then its fallback after transient
+        # failures or when the primary model is unavailable (HTTP 404).
         models = [self.model]
         if self.fallback_model and self.fallback_model not in models:
             models.append(self.fallback_model)
@@ -68,19 +73,15 @@ class InvestigationAgent:
         for model_index, model_name in enumerate(models):
             model_request = {**request, "model": model_name}
             last_error: Exception | None = None
-            try_fallback_immediately = False
+            switch_to_fallback = False
 
             if model_index > 0:
-                print(
-                    f"Primary model unavailable. Switching to fallback model: "
-                    f"{model_name}"
-                )
+                print(f"Switching to fallback Gemini model: {model_name}")
 
             for attempt in range(attempts):
                 try:
                     response = self.client.chat.completions.create(**model_request)
                     if model_index > 0:
-                        # Keep using the working fallback for subsequent agent turns.
                         self.model = model_name
                         print(f"Fallback model is now active: {model_name}")
                     return response
@@ -88,15 +89,17 @@ class InvestigationAgent:
                 except APIStatusError as exc:
                     last_error = exc
                     status_code = exc.status_code
-                    details = exc.response.text[:1000]
+                    try:
+                        details = exc.response.text[:1000]
+                    except Exception:
+                        details = str(exc)[:1000]
+
                     print(f"Gemini model {model_name} returned HTTP {status_code}.")
                     print(f"Gemini error details: {details}")
 
-                    # A 404 can mean the configured model is unavailable. Try the
-                    # fallback directly; other non-retryable errors need correction.
                     if status_code == 404 and model_index + 1 < len(models):
                         failures.append(f"{model_name}: HTTP {status_code} - {details}")
-                        try_fallback_immediately = True
+                        switch_to_fallback = True
                         break
 
                     if status_code not in retryable_statuses:
@@ -118,33 +121,74 @@ class InvestigationAgent:
                                 delay = max(delay, min(float(retry_after), 30))
                             except (TypeError, ValueError):
                                 pass
-
                     print(
                         f"Retrying {model_name} in {delay} seconds "
                         f"({attempt + 2}/{attempts})..."
                     )
                     time.sleep(delay)
 
-            if last_error is not None and not try_fallback_immediately:
+            if last_error is not None and not switch_to_fallback:
                 failures.append(f"{model_name}: {last_error}")
-
-            if model_index + 1 < len(models):
-                continue
 
         details = " | ".join(failures) if failures else "No response received."
         raise RuntimeError(
             "Gemini request failed on the primary and fallback models. "
             f"Tried: {', '.join(models)}. Details: {details}"
-        ) from (last_error if 'last_error' in locals() else None)
+        )
+
+    def _compact_history(self, tool_refs: list[dict[str, Any]], protect: int) -> None:
+        """Shorten older tool responses already seen by Gemini.
+
+        The latest `protect` responses are left untouched because the model has
+        not seen them yet. Tool-call IDs and assistant response messages are never
+        changed; only the content of old tool-result messages is shortened.
+        """
+        seen_count = max(0, len(tool_refs) - protect)
+        compactable_count = max(0, seen_count - config.HISTORY_KEEP_FULL_RESULTS)
+
+        for ref in tool_refs[:compactable_count]:
+            if ref.get("compacted"):
+                continue
+
+            shortened = shorten_result_for_history(ref["name"], ref["result"])
+            if shortened is None:
+                continue
+
+            ref["message"]["content"] = serialise_tool_result(shortened)
+            ref["compacted"] = True
+            call_id = ref.get("call_id")
+            if call_id:
+                # Let a later repeated search return the full passage again.
+                self.tools.release_call(call_id)
 
     @staticmethod
     def _citation_ids(answer: str) -> list[str]:
-        ids = re.findall(r"\[D:([^\]]+)\]", answer)
+        ids = re.findall(r"\[\s*D:\s*([A-Za-z0-9_.-]+)\s*\]", answer)
         return list(dict.fromkeys(item.strip() for item in ids if item.strip()))
 
     def _validate_citations(self, answer: str) -> tuple[str, list[str], list[str]]:
+        known_ids = {str(item) for item in self.tools.citation_source_ids}
+
+        # Accept document IDs that the model formats as inline code or [doc_id].
+        for doc_id in sorted(known_ids, key=len, reverse=True):
+            escaped_id = re.escape(doc_id)
+            answer = re.sub(
+                rf"\[\s*`?{escaped_id}`?\s*\]",
+                f"[D:{doc_id}]",
+                answer,
+            )
+            answer = re.sub(
+                rf"(?<![A-Za-z0-9_:/])`{escaped_id}`(?![A-Za-z0-9_])",
+                f"[D:{doc_id}]",
+                answer,
+            )
+            answer = re.sub(
+                rf"(?<![A-Za-z0-9_:/`]){escaped_id}(?![A-Za-z0-9_])",
+                f"[D:{doc_id}]",
+                answer,
+            )
+
         citations = self._citation_ids(answer)
-        known_ids = set(self.tools.citation_source_ids)
         invalid = [doc_id for doc_id in citations if doc_id not in known_ids]
         valid = [doc_id for doc_id in citations if doc_id in known_ids]
 
@@ -162,11 +206,12 @@ class InvestigationAgent:
                 f"The question exceeds the {config.MAX_QUERY_LENGTH}-character limit."
             )
 
-        messages: list[dict[str, Any]] = [
+        messages: list[Any] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": question},
         ]
         events: list[dict[str, Any]] = []
+        tool_refs: list[dict[str, Any]] = []
         tool_call_count = 0
         answer = ""
         finished = False
@@ -176,14 +221,12 @@ class InvestigationAgent:
             if not response.choices:
                 raise RuntimeError("Gemini returned an empty response with no choices.")
 
-            choice = response.choices[0]
-            message = choice.message
+            message = response.choices[0].message
             tool_calls = message.tool_calls or []
 
-            # Preserve the complete SDK response message. Gemini may attach
-            # provider-specific metadata (including thought signatures) to
-            # tool-call responses. Rebuilding this as a plain dict drops that
-            # metadata and causes HTTP 400 errors on the next tool round.
+            # IMPORTANT: preserve the complete SDK message. Gemini may attach
+            # provider-specific thought_signature metadata to tool-call responses.
+            # Rebuilding this as a plain dict can cause HTTP 400 on the next turn.
             messages.append(message)
 
             if not tool_calls:
@@ -191,42 +234,58 @@ class InvestigationAgent:
                 finished = bool(answer.strip())
                 break
 
+            new_tool_refs: list[dict[str, Any]] = []
+
             for call in tool_calls:
                 if tool_call_count >= config.MAX_TOOL_CALLS:
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": call.id,
-                        "content": serialise_tool_result({
-                            "ok": False,
-                            "error": "The investigation tool-call limit has been reached. Summarise the evidence collected so far.",
-                        }),
-                    })
-                    events.append({
-                        "step": step_number,
-                        "tool": call.function.name,
+                    tool_result = {
                         "ok": False,
-                        "summary": "Tool-call limit reached.",
-                    })
-                    continue
+                        "error": (
+                            "The investigation tool-call limit has been reached. "
+                            "Summarise the evidence collected so far."
+                        ),
+                    }
+                else:
+                    tool_call_count += 1
+                    try:
+                        arguments = self._parse_arguments(call.function.arguments)
+                        # Pass the call ID so the tool layer can release only the
+                        # passages belonging to a result that is later compacted.
+                        tool_result = self.tools.run(
+                            call.function.name,
+                            arguments,
+                            call_id=call.id,
+                        )
+                    except ValueError as exc:
+                        tool_result = {"ok": False, "error": str(exc)}
 
-                tool_call_count += 1
-                try:
-                    arguments = self._parse_arguments(call.function.arguments)
-                    tool_result = self.tools.run(call.function.name, arguments)
-                except ValueError as exc:
-                    tool_result = {"ok": False, "error": str(exc)}
-
-                messages.append({
+                tool_message = {
                     "role": "tool",
                     "tool_call_id": call.id,
                     "content": serialise_tool_result(tool_result),
-                })
+                }
+                messages.append(tool_message)
+
+                if tool_call_count <= config.MAX_TOOL_CALLS and tool_result.get("ok"):
+                    ref = {
+                        "name": call.function.name,
+                        "result": tool_result,
+                        "message": tool_message,
+                        "call_id": call.id,
+                        "compacted": False,
+                    }
+                    tool_refs.append(ref)
+                    new_tool_refs.append(ref)
+
                 events.append({
                     "step": step_number,
                     "tool": call.function.name,
                     "ok": bool(tool_result.get("ok")),
                     "summary": self._event_summary(tool_result),
                 })
+
+            if config.HISTORY_COMPACTION:
+                self._compact_history(tool_refs, protect=len(new_tool_refs))
 
             if tool_call_count >= config.MAX_TOOL_CALLS:
                 break
@@ -254,9 +313,15 @@ class InvestigationAgent:
         answer, citations, invalid_citations = self._validate_citations(answer)
         warning = None
         if invalid_citations:
-            warning = "One or more citations referenced documents that were not returned by the investigation tools; those citations were flagged."
+            warning = (
+                "One or more citations referenced documents that were not returned by "
+                "the investigation tools; those citations were flagged."
+            )
         elif not citations and not answer.casefold().startswith("insufficient evidence"):
-            warning = "The final answer contains no document citations. Check its factual claims against the investigation evidence."
+            warning = (
+                "The final answer contains no document citations. Check its factual "
+                "claims against the investigation evidence."
+            )
 
         return {
             "question": question,
@@ -274,15 +339,25 @@ class InvestigationAgent:
     def _event_summary(result: dict[str, Any]) -> str:
         if not result.get("ok"):
             return str(result.get("error", "Tool failed"))[:240]
+
         payload = result.get("result", {})
         if "result_count" in payload:
             return f"Retrieved {payload['result_count']} passages."
         if "doc_id" in payload and "text" in payload:
+            if "part" in payload:
+                return (
+                    f"Read part {payload['part']} of {payload.get('total_parts', '?')} "
+                    f"from source document {payload['doc_id']}."
+                )
             return f"Read source document {payload['doc_id']}."
         if "relationship_count" in payload:
             return f"Found {payload['relationship_count']} recorded relationships."
         if "path_count" in payload:
             return f"Found {payload['path_count']} recorded paths."
         if "stored" in payload:
-            return "Relationship stored with source evidence." if payload["stored"] else "Relationship already existed."
+            return (
+                "Relationship stored with source evidence."
+                if payload["stored"]
+                else "Relationship already existed."
+            )
         return "Tool completed."
