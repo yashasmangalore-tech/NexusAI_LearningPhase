@@ -6,9 +6,11 @@ The system works with the local dataset supplied for the project. It does **not*
 
 ## Demo Video
 
-**Google Drive:** [Add your demo video link here](PASTE_GOOGLE_DRIVE_LINK_HERE)
+**Google Drive:** [DEMO VIDEO LINK](PASTE_GOOGLE_DRIVE_LINK_HERE)
 
-Replace the placeholder URL above with the shareable Google Drive link before submitting the project.
+(I hit the API key limit and couldn't make a demo vid for now, check this one screenshot instead)
+
+
 
 ## Main Features
 
