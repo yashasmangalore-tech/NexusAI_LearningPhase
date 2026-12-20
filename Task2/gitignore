@@ -1,0 +1,52 @@
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Generated vector database and relationship graph
+storage/chroma/
+storage/relationships.json
+
+# Downloaded MultiHop-RAG dataset
+data/MultiHop-RAG/*
+!data/MultiHop-RAG/.gitkeep
+
+# Generated results and logs
+results/*
+!results/.gitkeep
+*.log
+
+# Model weights and large generated artifacts
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+
+# Temporary archives and files
+*.zip
+*.tmp
+*.temp
+
+# Operating system / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
