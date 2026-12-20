@@ -6,6 +6,12 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
+
+def _flag(name: str, default: bool) -> bool:
+    value = os.getenv(name, "1" if default else "0").strip().lower()
+    return value not in {"0", "false", "no", "off", ""}
+
+
 # Paths
 DATA_DIR = Path(
     os.getenv("MULTIHOP_DATA_DIR", BASE_DIR / "data" / "MultiHop-RAG")
@@ -46,25 +52,38 @@ TOP_K = int(os.getenv("TOP_K", "8"))
 CANDIDATES = int(os.getenv("RETRIEVAL_CANDIDATES", "30"))
 RRF_C = int(os.getenv("RRF_C", "60"))
 
-# Agent limits keep investigations focused and prevent runaway tool loops.
+# Agent limits
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "8"))
 MAX_TOOL_CALLS = int(os.getenv("MAX_TOOL_CALLS", "12"))
 MAX_DOCUMENTS_IN_CONTEXT = int(os.getenv("MAX_DOCUMENTS_IN_CONTEXT", "12"))
 MAX_QUERY_LENGTH = int(os.getenv("MAX_QUERY_LENGTH", "1200"))
 
-# Streamlit interface palette
+# Context budget. These settings reduce the size of tool results sent to Gemini.
+COMPACT_CONTEXT = _flag("COMPACT_CONTEXT", True)
+AGENT_MAX_PASSAGE_CHARS = int(os.getenv("AGENT_MAX_PASSAGE_CHARS", "700"))
+AGENT_MAX_RESULT_CHARS = int(os.getenv("AGENT_MAX_RESULT_CHARS", "6000"))
+AGENT_READ_PART_CHARS = int(os.getenv("AGENT_READ_PART_CHARS", "5000"))
+GATE_GRAPH_TOOLS = _flag("GATE_GRAPH_TOOLS", True)
+
+# Once Gemini has seen older tool results, shorten them in subsequent requests.
+# The two most recent already-seen results remain complete by default.
+HISTORY_COMPACTION = _flag("HISTORY_COMPACTION", True)
+HISTORY_KEEP_FULL_RESULTS = int(os.getenv("HISTORY_KEEP_FULL_RESULTS", "2"))
+HISTORY_OLD_PASSAGE_CHARS = int(os.getenv("HISTORY_OLD_PASSAGE_CHARS", "200"))
+
+# Streamlit interface palette — warm ivory is the dominant canvas colour.
 APP_TITLE = "Fieldnotes | Investigation Desk"
 APP_ICON = "◈"
 COLORS = {
-    "paper": "#F5F0E7",
-    "surface": "#FFFCF7",
-    "surface_alt": "#EEE6DA",
-    "terracotta": "#B85F45",
-    "terracotta_dark": "#874632",
-    "ink": "#302B27",
-    "muted": "#776E65",
-    "line": "#DCD1C3",
-    "sage": "#68765F",
+    "paper": "#F1E7D7",          # Dominant warm ivory page background
+    "surface": "#F8F2E8",        # Soft cream for cards and controls
+    "surface_alt": "#E9DDCC",    # Warm sand for sidebar and secondary panels
+    "terracotta": "#A9533A",     # Primary actions; readable with warm-white text
+    "terracotta_dark": "#753A29",
+    "ink": "#302920",            # Main text
+    "muted": "#655A4E",          # Secondary text with strong contrast
+    "line": "#D2C3B0",
+    "sage": "#52634B",
 }
 
 if SEARCH_MODE not in {"vector", "hybrid"}:
@@ -75,3 +94,21 @@ if not 0 <= CHUNK_OVERLAP < CHUNK_SIZE:
 
 if EMBEDDING_DEVICE not in {"auto", "cpu", "cuda"}:
     raise ValueError("EMBEDDING_DEVICE must be 'auto', 'cpu', or 'cuda'.")
+
+for _name in (
+    "MAX_AGENT_STEPS",
+    "MAX_TOOL_CALLS",
+    "MAX_DOCUMENTS_IN_CONTEXT",
+    "TOP_K",
+    "AGENT_MAX_PASSAGE_CHARS",
+    "AGENT_MAX_RESULT_CHARS",
+    "AGENT_READ_PART_CHARS",
+):
+    if globals()[_name] < 1:
+        raise ValueError(f"{_name} must be at least 1.")
+
+if HISTORY_KEEP_FULL_RESULTS < 0 or HISTORY_OLD_PASSAGE_CHARS < 1:
+    raise ValueError(
+        "HISTORY_KEEP_FULL_RESULTS must be 0 or more and "
+        "HISTORY_OLD_PASSAGE_CHARS must be at least 1."
+    )
