@@ -44,16 +44,25 @@ def run_investigation(question: str, system: dict[str, Any]) -> dict[str, Any]:
     result = agent.run(question)
 
     document_map = {str(doc["doc_id"]): doc for doc in system["documents"]}
-    result["sources"] = [
-        {
-            "doc_id": doc_id,
-            "title": document_map[doc_id]["title"],
-            "metadata": document_map[doc_id].get("metadata", {}),
-        }
-        for doc_id in result.get("citations", [])
-        if doc_id in document_map
-    ]
-    result["retrieved_source_ids"] = sorted(tools.citation_source_ids)
+
+    def source_records(doc_ids: list[str]) -> list[dict[str, Any]]:
+        return [
+            {
+                "doc_id": doc_id,
+                "title": document_map[doc_id]["title"],
+                "metadata": document_map[doc_id].get("metadata", {}),
+            }
+            for doc_id in doc_ids
+            if doc_id in document_map
+        ]
+
+    cited_ids = result.get("citations") or []
+    retrieved_ids = sorted(tools.citation_source_ids)
+    result["sources"] = source_records(cited_ids)
+    result["retrieved_sources"] = source_records(
+        [doc_id for doc_id in retrieved_ids if doc_id not in set(cited_ids)]
+    )
+    result["retrieved_source_ids"] = retrieved_ids
     return result
 
 
