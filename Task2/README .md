@@ -6,9 +6,11 @@ The system works with the local dataset supplied for the project. It does **not*
 
 ## Demo Video
 
-**Google Drive:** [DEMO VIDEO LINK](PASTE_GOOGLE_DRIVE_LINK_HERE)
+**Google Drive:** [DEMO VIDEO](https://drive.google.com/file/d/1siAYs8iNRgJh1xDEJxlJcJ1bZJOC2jgT/view?usp=sharing)
 
-(I hit the API key limit and couldn't make a demo vid for now, check this one screenshot instead)
+## Screenshot of the old UI model
+
+(Was uploaded as a temporary backup when I had hit usage limit on my API key and couldn't upload demo video)
 
 [SCREENSHOT](screenshots/SS.png)
 
